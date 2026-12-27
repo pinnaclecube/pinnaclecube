@@ -5,6 +5,8 @@ import { z } from "zod";
 import Stripe from "stripe";
 import { db, profilesTable, pendingAccessGrantsTable, clientUserProductsTable, purchasesTable, readinessIntakeTable } from "@workspace/db";
 import {
+  createUser,
+  DuplicateEmailError,
   hashPassword,
   comparePassword,
   generateToken,
@@ -42,24 +44,12 @@ router.post("/auth/register", async (req, res) => {
   const { first_name, last_name, email, password, disclaimer_version } =
     parsed.data;
 
-  // Check email uniqueness
-  const [existing] = await db
-    .select({ id: profilesTable.id })
-    .from(profilesTable)
-    .where(eq(profilesTable.email, email.toLowerCase()))
-    .limit(1);
-
-  if (existing) {
-    res.status(409).json({ error: "An account with this email already exists" });
-    return;
-  }
-
   const passwordHash = await hashPassword(password);
   const fullName = `${first_name} ${last_name}`.trim();
 
-  const [profile] = await db
-    .insert(profilesTable)
-    .values({
+  let profile;
+  try {
+    profile = await createUser({
       name: fullName,
       firstName: first_name,
       lastName: last_name,
@@ -71,8 +61,14 @@ router.post("/auth/register", async (req, res) => {
       profession: "",
       currentStatus: "new",
       visaTarget: "eb1a",
-    })
-    .returning();
+    });
+  } catch (err) {
+    if (err instanceof DuplicateEmailError) {
+      res.status(409).json({ error: "An account with this email already exists" });
+      return;
+    }
+    throw err;
+  }
 
   // Google Drive folder creation triggered here when Drive is configured:
   // await googleDrive.createClientRootFolders(profile.id, profile.email);

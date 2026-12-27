@@ -68,6 +68,13 @@ router.post("/", async (req: Request, res: Response): Promise<void> => {
       user,
     });
   } catch (err: any) {
+    if (err?.code === "P2002") {
+      res.status(409).json({
+        error: "Email already exists",
+        message: "A user with this email address is already registered.",
+      });
+      return;
+    }
     console.error("[POST /users] Error creating user:", err);
     res.status(500).json({
       error: "Failed to create user",

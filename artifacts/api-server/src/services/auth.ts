@@ -1,5 +1,7 @@
 import bcrypt from "bcrypt";
 import jwt from "jsonwebtoken";
+import { eq } from "drizzle-orm";
+import { db, profilesTable } from "@workspace/db";
 import type { SafeProfile } from "@workspace/db/schema";
 
 const SALT_ROUNDS = 12;
@@ -9,6 +11,47 @@ function getJwtSecret(): string {
   const secret = process.env.SESSION_SECRET;
   if (!secret) throw new Error("SESSION_SECRET env var is not set");
   return secret;
+}
+
+export class DuplicateEmailError extends Error {
+  constructor() {
+    super("An account with this email already exists");
+    this.name = "DuplicateEmailError";
+  }
+}
+
+async function emailExists(email: string): Promise<boolean> {
+  const [existing] = await db
+    .select({ id: profilesTable.id })
+    .from(profilesTable)
+    .where(eq(profilesTable.email, email))
+    .limit(1);
+  return !!existing;
+}
+
+export async function createUser(
+  values: typeof profilesTable.$inferInsert,
+): Promise<typeof profilesTable.$inferSelect> {
+  const email = values.email.toLowerCase();
+  if (await emailExists(email)) {
+    throw new DuplicateEmailError();
+  }
+
+  try {
+    const [profile] = await db
+      .insert(profilesTable)
+      .values({ ...values, email })
+      .returning();
+    return profile;
+  } catch (err) {
+    const code =
+      (err as { code?: string })?.code ??
+      (err as { cause?: { code?: string } })?.cause?.code;
+    if (code === "23505") {
+      throw new DuplicateEmailError();
+    }
+    throw err;
+  }
 }
 
 export async function hashPassword(password: string): Promise<string> {
